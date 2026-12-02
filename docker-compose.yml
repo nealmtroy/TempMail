@@ -1,0 +1,11 @@
+services:
+  tempmail:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+      - "25:25"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
