@@ -2,7 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import PostalMime from "postal-mime";
 import { parseAndValidateEmail } from "./auth";
 import type { AppConfig } from "./config";
-import { insertEmail, upsertDomain } from "./db";
+import { insertEmail } from "./db";
+import { ensureDomainAllowed } from "./domains";
 
 export function buildSnippet(text: string, html: string): string {
   const source =
@@ -30,14 +31,22 @@ export interface InboundPayload {
 export async function saveInboundEmail(
   db: DatabaseSync,
   config: AppConfig,
-  payload: InboundPayload
+  payload: InboundPayload,
+  options?: { allowAnyDomain?: boolean }
 ): Promise<{ id: string; recipient: string }> {
   const validation = parseAndValidateEmail(payload.to, []);
   if (!validation.valid) {
     throw new Error(validation.error);
   }
 
-  upsertDomain(db, validation.domain, "email_inbound");
+  if (!options?.allowAnyDomain) {
+    const allowed = await ensureDomainAllowed(db, validation.domain, config);
+    if (!allowed) {
+      throw new Error(
+        `Domain "${validation.domain}" is not allowed (MX does not match ${config.mxHost})`
+      );
+    }
+  }
 
   let senderAddress = payload.from || "unknown@unknown";
   let senderName = payload.fromName || "";

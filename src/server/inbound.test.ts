@@ -32,19 +32,35 @@ describe("buildSnippet", () => {
 });
 
 describe("saveInboundEmail (SQLite)", () => {
-  it("saves email and auto-registers domain in SQLite", async () => {
+  it("saves email for allowed domain in SQLite", async () => {
     const db = initDatabase(":memory:");
     const res = await saveInboundEmail(db, testConfig, {
-      to: "User@CustomDomain.com",
+      to: "User@Example.COM",
       from: "sender@gmail.com",
       subject: "Hello VPS",
       text: "Testing SQLite storage",
     });
 
-    expect(res.recipient).toBe("user@customdomain.com");
-    expect(listDomainsFromDb(db)).toEqual(["customdomain.com"]);
-    const emails = listEmailsByRecipient(db, "user@customdomain.com");
+    expect(res.recipient).toBe("user@example.com");
+    const emails = listEmailsByRecipient(db, "user@example.com");
     expect(emails).toHaveLength(1);
     expect(emails[0].subject).toBe("Hello VPS");
+  });
+
+  it("rejects disallowed domain (e.g. gmail.com open-relay probe)", async () => {
+    const db = initDatabase(":memory:");
+    await expect(
+      saveInboundEmail(
+        db,
+        { ...testConfig, autoDiscoverMx: false },
+        {
+          to: "victim@gmail.com",
+          from: "spammer@evil.com",
+          subject: "Spam",
+          text: "Relay probe",
+        }
+      )
+    ).rejects.toThrow(/not allowed/i);
+    expect(listDomainsFromDb(db)).toEqual([]);
   });
 });

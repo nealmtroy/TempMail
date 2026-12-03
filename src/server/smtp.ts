@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { SMTPServer } from "smtp-server";
+import { parseAndValidateEmail } from "./auth";
 import type { AppConfig } from "./config";
+import { ensureDomainAllowed } from "./domains";
 import { saveInboundEmail } from "./inbound";
 
 export function startSmtpServer(db: DatabaseSync, config: AppConfig): SMTPServer {
@@ -8,6 +10,27 @@ export function startSmtpServer(db: DatabaseSync, config: AppConfig): SMTPServer
     authOptional: true,
     disabledCommands: ["AUTH"],
     size: 10 * 1024 * 1024, // 10 MB max email size
+    async onRcptTo(address, _session, callback) {
+      try {
+        const validation = parseAndValidateEmail(address.address, []);
+        if (!validation.valid) {
+          callback(new Error("550 Invalid recipient address"));
+          return;
+        }
+        const allowed = await ensureDomainAllowed(db, validation.domain, config);
+        if (!allowed) {
+          callback(
+            new Error(
+              `550 Relay access denied: MX for ${validation.domain} does not point to ${config.mxHost}`
+            )
+          );
+          return;
+        }
+        callback();
+      } catch {
+        callback(new Error("451 Temporary lookup failure"));
+      }
+    },
     onData(stream, session, callback) {
       const chunks: Buffer[] = [];
       stream.on("data", (chunk: Buffer) => chunks.push(chunk));
