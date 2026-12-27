@@ -3,6 +3,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
 import {
@@ -20,9 +21,11 @@ import {
 } from "./db";
 import { ensureDomainAllowed, listAvailableDomains } from "./domains";
 import { saveInboundEmail, type InboundPayload } from "./inbound";
+import { MAX_EMAIL_BYTES } from "./smtp";
 
 const BFF_COOKIE_NAME = "tm_session";
 const SESSION_TTL_SECONDS = 900;
+const UUID_REGEX = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function registerEmailRoutes(
   router: Hono,
@@ -152,6 +155,67 @@ export function createApp(db: DatabaseSync, config: AppConfig) {
     }
   });
   app.route("/api/v1", privateApi);
+
+  // Raw mail from the Cloudflare Email Worker (worker/email-worker.js).
+  // 400 and 413 make the Worker reject the mail for good; any other error makes
+  // the sender retry later, so temporary problems must never end up as 400.
+  if (config.cfInboundSecret) {
+    app.post(
+      "/inbound/cloudflare",
+      async (c, next) => {
+        const authorized = verifyPrivateApiKey(
+          c.req.header("Authorization"),
+          config.cfInboundSecret
+        );
+        if (!authorized) {
+          return c.json({ error: "Unauthorized" }, 401);
+        }
+        await next();
+      },
+      bodyLimit({
+        maxSize: MAX_EMAIL_BYTES,
+        onError: (c) => c.json({ error: "Message too large" }, 413),
+      }),
+      async (c) => {
+        const deliveryId = c.req.header("X-Delivery-Id") ?? "";
+        const receivedAtMs = Number(c.req.header("X-Received-At"));
+        if (!UUID_REGEX.test(deliveryId) || !(receivedAtMs > 0)) {
+          return c.json({ error: "Missing delivery headers" }, 500);
+        }
+
+        let to: string;
+        let from: string;
+        try {
+          to = decodeURIComponent(c.req.header("X-Envelope-To") ?? "");
+          from = decodeURIComponent(c.req.header("X-Envelope-From") ?? "");
+          const parsed = parseAndValidateEmail(to, []);
+          if (
+            !parsed.valid ||
+            !(await ensureDomainAllowed(db, parsed.domain, config))
+          ) {
+            return c.json({ error: "Recipient not accepted" }, 400);
+          }
+        } catch (err) {
+          if (err instanceof URIError) {
+            return c.json({ error: "Recipient not accepted" }, 400);
+          }
+          throw err;
+        }
+
+        const raw = new Uint8Array(await c.req.arrayBuffer());
+        if (raw.length === 0) {
+          return c.json({ error: "Empty message" }, 500);
+        }
+        await saveInboundEmail(
+          db,
+          config,
+          { to, from, raw },
+          { deliveryId, arrival: { path: "cloudflare", receivedAtMs } }
+        );
+        return c.json({ ok: true }, 201);
+      }
+    );
+  }
 
   // Public BFF: issues short-lived HttpOnly HMAC session cookie for the web UI
   const bff = new Hono();

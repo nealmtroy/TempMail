@@ -8,6 +8,8 @@ export interface AppConfig {
   dbPath: string;
   privateApiKey: string;
   bffSessionSecret: string;
+  /** Shared with the Cloudflare Email Worker; the endpoint is off when empty */
+  cfInboundSecret?: string;
   allowedDomains: string[];
   mxHost: string;
   mxTargetSuffixes: string[];
@@ -60,6 +62,7 @@ export function loadConfig(): AppConfig {
     dbPath: process.env.DB_PATH || "./data/tempmail.db",
     privateApiKey: process.env.PRIVATE_API_KEY || "",
     bffSessionSecret: process.env.BFF_SESSION_SECRET || "",
+    cfInboundSecret: process.env.CF_INBOUND_SECRET || undefined,
     allowedDomains,
     mxHost,
     mxTargetSuffixes: mxTargetSuffixes.length > 0 ? mxTargetSuffixes : [mxHost],

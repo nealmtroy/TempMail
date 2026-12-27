@@ -10,6 +10,13 @@ Lightweight disposable email web app with a Private API, Public BFF, built-in SM
 - **Auto Domain Discovery**: Domains routed to your MX (`MX_HOST`) are automatically detected via DNS MX lookup and persisted in SQLite.
 - **7-Day Auto-Cleanup**: Hourly cleanup deletes expired emails (`RETENTION_HOURS=168`).
 
+## Receiving through Cloudflare (optional)
+A domain can receive through Cloudflare Email Routing instead of the built-in SMTP server: a catch-all rule sends its mail to `worker/email-worker.js`, which posts it to `/inbound/cloudflare`.
+- Set `CF_INBOUND_SECRET` in `.env`, and the same value as the Worker secret `INGEST_SECRET`. The endpoint does not exist while it is empty.
+- The domain must already be known to the app (listed in `/bff/domains`) before its MX moves to Cloudflare.
+- If the server is down, the sender gets a temporary error and retries, as with direct SMTP.
+- Every stored mail logs a `[Mail] path=smtp|cloudflare ... delay=..s` line, so both paths can be compared.
+
 ## Local Development
 1. Copy `.env.example` to `.env` and adjust `PRIVATE_API_KEY` and `BFF_SESSION_SECRET`.
 2. Build frontend & run server:

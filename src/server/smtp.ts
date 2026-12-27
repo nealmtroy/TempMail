@@ -63,6 +63,7 @@ export function startSmtpServer(db: DatabaseSync, config: AppConfig): SMTPServer
       }
     },
     onData(stream, session, callback) {
+      const receivedAtMs = Date.now();
       let chunks: Buffer[] = [];
       let received = 0;
       stream.on("data", (chunk: Buffer) => {
@@ -87,7 +88,12 @@ export function startSmtpServer(db: DatabaseSync, config: AppConfig): SMTPServer
           const recipients = session.envelope.rcptTo.map((r) => r.address);
 
           for (const to of recipients) {
-            await saveInboundEmail(db, config, { to, from, raw });
+            await saveInboundEmail(
+              db,
+              config,
+              { to, from, raw },
+              { arrival: { path: "smtp", receivedAtMs } }
+            );
           }
           callback();
         } catch (err) {

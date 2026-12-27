@@ -57,6 +57,10 @@ export function insertEmail(db: DatabaseSync, email: EmailRecord): void {
   );
 }
 
+export function hasEmailId(db: DatabaseSync, id: string): boolean {
+  return Boolean(db.prepare(`SELECT 1 FROM emails WHERE id = ?`).get(id));
+}
+
 export function listEmailsByRecipient(
   db: DatabaseSync,
   recipient: string,
