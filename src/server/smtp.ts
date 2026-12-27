@@ -1,15 +1,46 @@
+import fs from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
+import tls from "node:tls";
 import { SMTPServer } from "smtp-server";
 import { parseAndValidateEmail } from "./auth";
 import type { AppConfig } from "./config";
 import { ensureDomainAllowed } from "./domains";
 import { saveInboundEmail } from "./inbound";
 
+export const MAX_EMAIL_BYTES = 10 * 1024 * 1024; // 10 MB
+const CERT_CHECK_INTERVAL_MS = 60 * 1000;
+
+function loadTlsFiles(
+  certPath: string,
+  keyPath: string
+): { cert: Buffer; key: Buffer } | null {
+  try {
+    const files = {
+      cert: fs.readFileSync(certPath),
+      key: fs.readFileSync(keyPath),
+    };
+    // Throws when the files are invalid or do not belong together
+    tls.createSecureContext(files);
+    return files;
+  } catch (err) {
+    console.error(
+      "[SMTP] Cannot load TLS certificate:",
+      err instanceof Error ? err.message : err
+    );
+    return null;
+  }
+}
+
 export function startSmtpServer(db: DatabaseSync, config: AppConfig): SMTPServer {
+  const { smtpTlsCertPath: certPath, smtpTlsKeyPath: keyPath } = config;
+  const tlsFiles = certPath && keyPath ? loadTlsFiles(certPath, keyPath) : null;
+
   const server = new SMTPServer({
+    ...tlsFiles,
     authOptional: true,
     disabledCommands: ["AUTH"],
-    size: 10 * 1024 * 1024, // 10 MB max email size
+    size: MAX_EMAIL_BYTES,
+    rejectOversized: true, // reply 552 instead of accepting oversized mail
     async onRcptTo(address, _session, callback) {
       try {
         const validation = parseAndValidateEmail(address.address, []);
@@ -32,9 +63,22 @@ export function startSmtpServer(db: DatabaseSync, config: AppConfig): SMTPServer
       }
     },
     onData(stream, session, callback) {
-      const chunks: Buffer[] = [];
-      stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+      let chunks: Buffer[] = [];
+      let received = 0;
+      stream.on("data", (chunk: Buffer) => {
+        received += chunk.length;
+        if (received > MAX_EMAIL_BYTES) {
+          // Keep draining the stream, but stop holding the message in memory
+          chunks = [];
+          return;
+        }
+        chunks.push(chunk);
+      });
       stream.on("end", async () => {
+        if (received > MAX_EMAIL_BYTES) {
+          callback(new Error("Message too large")); // the server replies 552
+          return;
+        }
         try {
           const raw = Buffer.concat(chunks).toString("utf8");
           const from = session.envelope.mailFrom
@@ -61,6 +105,23 @@ export function startSmtpServer(db: DatabaseSync, config: AppConfig): SMTPServer
   server.on("error", (err) => {
     console.error("[SMTP] Server error:", err.message);
   });
+
+  if (certPath && keyPath) {
+    // Pick up renewed certificates without a restart
+    const onCertChange = () => {
+      const renewed = loadTlsFiles(certPath, keyPath);
+      if (renewed) {
+        server.updateSecureContext(renewed);
+        console.log("[SMTP] TLS certificate reloaded");
+      }
+    };
+    fs.watchFile(
+      certPath,
+      { interval: CERT_CHECK_INTERVAL_MS, persistent: false },
+      onCertChange
+    );
+    server.on("close", () => fs.unwatchFile(certPath, onCertChange));
+  }
 
   return server;
 }

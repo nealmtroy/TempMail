@@ -13,6 +13,8 @@ export interface AppConfig {
   mxTargetSuffixes: string[];
   autoDiscoverMx: boolean;
   retentionHours: number;
+  smtpTlsCertPath?: string;
+  smtpTlsKeyPath?: string;
 }
 
 function loadDotEnv(): void {
@@ -63,5 +65,7 @@ export function loadConfig(): AppConfig {
     mxTargetSuffixes: mxTargetSuffixes.length > 0 ? mxTargetSuffixes : [mxHost],
     autoDiscoverMx: process.env.AUTO_DISCOVER_MX !== "false",
     retentionHours: Math.max(1, Number(process.env.RETENTION_HOURS || 168) || 168),
+    smtpTlsCertPath: process.env.SMTP_TLS_CERT || undefined,
+    smtpTlsKeyPath: process.env.SMTP_TLS_KEY || undefined,
   };
 }

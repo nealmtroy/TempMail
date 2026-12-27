@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
+import { secureHeaders } from "hono/secure-headers";
 import {
   createSessionToken,
   parseAndValidateEmail,
@@ -97,6 +98,29 @@ function registerEmailRoutes(
 
 export function createApp(db: DatabaseSync, config: AppConfig) {
   const app = new Hono();
+
+  app.use(
+    "*",
+    secureHeaders({
+      // The email preview iframe (srcDoc) inherits this policy, so images, styles
+      // and fonts of HTML emails must stay allowed. Scripts are only our own.
+      contentSecurityPolicy: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        connectSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https:"],
+        fontSrc: ["'self'", "https:", "data:"],
+        imgSrc: ["'self'", "https:", "http:", "data:"],
+        mediaSrc: ["https:"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+      },
+      xFrameOptions: "DENY",
+      strictTransportSecurity: "max-age=31536000",
+    })
+  );
 
   // Private API: strictly requires Authorization: Bearer <PRIVATE_API_KEY>
   const privateApi = new Hono();
